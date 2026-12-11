@@ -1,0 +1,42 @@
+name: Readme Profile Stats
+description: Generate dark and light SVG GitHub profile stat cards and publish them to a branch.
+author: Josip Meštrović
+branding:
+  icon: bar-chart-2
+  color: green
+
+inputs:
+  token:
+    description: GitHub token with contents write permission. Used to read contribution data and publish the SVG branch.
+    required: false
+    default: ${{ github.token }}
+  username:
+    description: GitHub username whose contribution stats are rendered.
+    required: false
+    default: ${{ github.repository_owner }}
+  branch:
+    description: Dedicated branch that receives the generated SVG files. Created as an orphan branch on the first run.
+    required: false
+    default: metrics
+  dark_output:
+    description: Path of the dark-theme SVG inside the output branch.
+    required: false
+    default: profile.dark.svg
+  light_output:
+    description: Path of the light-theme SVG inside the output branch.
+    required: false
+    default: profile.light.svg
+  commit_message:
+    description: Commit message used when the SVG contents change.
+    required: false
+    default: Update profile stats
+
+outputs:
+  committed:
+    description: "true when a new commit was pushed, false when the SVGs were already current."
+  commit_sha:
+    description: SHA of the stats commit when one was created.
+
+runs:
+  using: node20
+  main: dist/index.cjs
