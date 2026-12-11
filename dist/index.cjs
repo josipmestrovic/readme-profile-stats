@@ -20026,19 +20026,8 @@ async function githubRequest(doFetch, token, method, path, body) {
   }
   return { status: response.status, data };
 }
-async function blobShaAlong(listing, filePath, readSubtree) {
-  const parts = filePath.split("/");
-  let entries = listing;
-  for (let index = 0; index < parts.length; index += 1) {
-    const name = parts[index] ?? "";
-    const full = parts.slice(0, index + 1).join("/");
-    const entry = entries.find((item) => item.path === name || item.path === full);
-    if (!entry) return null;
-    if (index === parts.length - 1) return entry.type === "blob" ? entry.sha : null;
-    if (entry.type !== "tree") return null;
-    entries = await readSubtree(entry.sha);
-  }
-  return null;
+function contentPath(filePath) {
+  return filePath.split("/").map((segment) => encodeURIComponent(segment)).join("/");
 }
 async function publishToBranch(options) {
   assertOutputBranch(options.branch);
@@ -20057,47 +20046,22 @@ async function publishToBranch(options) {
     `${repoPath}/git/ref/heads/${branchRef}`
   );
   let parentSha = null;
-  let baseTree = null;
   const remoteShas = /* @__PURE__ */ new Map();
   if (existing.status !== 404 && existing.data.object?.sha) {
     parentSha = existing.data.object.sha;
-    const commit2 = await githubRequest(
-      doFetch,
-      options.token,
-      "GET",
-      `${repoPath}/git/commits/${parentSha}`
-    );
-    baseTree = commit2.data.tree.sha;
-    const listed = await githubRequest(
-      doFetch,
-      options.token,
-      "GET",
-      `${repoPath}/git/trees/${baseTree}?recursive=1`
-    );
-    const listing = listed.data.tree ?? [];
-    for (const entry of listing) {
-      if (entry.type === "blob") remoteShas.set(entry.path, entry.sha);
-    }
-    if (listed.data.truncated) {
-      const subtreeCache = /* @__PURE__ */ new Map();
-      const readSubtree = async (treeSha) => {
-        const cached = subtreeCache.get(treeSha);
-        if (cached) return cached;
-        const subtree = await githubRequest(
-          doFetch,
-          options.token,
-          "GET",
-          `${repoPath}/git/trees/${treeSha}`
-        );
-        const entries = subtree.data.tree ?? [];
-        subtreeCache.set(treeSha, entries);
-        return entries;
-      };
-      for (const file of options.files) {
-        if (remoteShas.has(file.path)) continue;
-        const sha = await blobShaAlong(listing, file.path, readSubtree);
-        if (sha) remoteShas.set(file.path, sha);
+    const ref = encodeURIComponent(options.branch);
+    for (const file of options.files) {
+      const found = await githubRequest(
+        doFetch,
+        options.token,
+        "GET",
+        `${repoPath}/contents/${contentPath(file.path)}?ref=${ref}`
+      );
+      if (found.status === 404) continue;
+      if (Array.isArray(found.data) || found.data.type !== "file" || !found.data.sha) {
+        throw new Error(`Output path "${file.path}" is not a file on ${options.branch}.`);
       }
+      remoteShas.set(file.path, found.data.sha);
     }
   }
   const local = options.files.map((file) => ({
@@ -20107,6 +20071,16 @@ async function publishToBranch(options) {
   const changed = local.some((file) => remoteShas.get(file.path) !== file.sha);
   if (parentSha && !changed) {
     return { committed: false, commitSha: null };
+  }
+  let baseTree = null;
+  if (parentSha) {
+    const commit2 = await githubRequest(
+      doFetch,
+      options.token,
+      "GET",
+      `${repoPath}/git/commits/${parentSha}`
+    );
+    baseTree = commit2.data.tree.sha;
   }
   const treeEntries = [];
   for (const file of local) {

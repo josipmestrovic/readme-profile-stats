@@ -71,18 +71,19 @@ describe('publishToBranch', () => {
     expect(calls.filter((call) => call.url.endsWith('/git/blobs'))).toHaveLength(2);
   });
 
+  function contentsUrl(path: string): string {
+    return `/contents/${path}?ref=metrics`;
+  }
+
   it('skips the commit when both blobs already match', async () => {
     const calls: string[] = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      calls.push(`${method} ${url}`);
-      if (String(url).endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
-      if (String(url).endsWith('/git/commits/commit0')) return json({ tree: { sha: 'tree0' } });
-      if (String(url).includes('/git/trees/tree0')) {
-        return json({
-          tree: files.map((file) => ({ path: file.path, sha: gitBlobSha(file.content), type: 'blob' })),
-        });
-      }
+      const target = String(url);
+      calls.push(`${method} ${target}`);
+      if (target.endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
+      const file = files.find((item) => target.includes(contentsUrl(item.path)));
+      if (file) return json({ type: 'file', sha: gitBlobSha(file.content) });
       return json({ message: 'unexpected' }, 500);
     }) as typeof fetch;
 
@@ -96,6 +97,7 @@ describe('publishToBranch', () => {
     });
     expect(result).toEqual({ committed: false, commitSha: null });
     expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+    expect(calls.some((call) => call.includes('/git/trees/'))).toBe(false);
   });
 
   it('updates only the changed file and keeps the existing parent', async () => {
@@ -105,21 +107,16 @@ describe('publishToBranch', () => {
     const calls: Array<{ method: string; url: string; body: { content?: string; parents?: string[]; base_tree?: string; sha?: string } }> = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
+      const target = String(url);
       const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push({ method, url: String(url), body });
-      if (method === 'GET' && String(url).endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
-      if (String(url).endsWith('/git/commits/commit0')) return json({ tree: { sha: 'tree0' } });
-      if (String(url).includes('/git/trees/tree0')) {
-        return json({
-          tree: [
-            { path: changed.path, sha: 'stale', type: 'blob' },
-            { path: same.path, sha: gitBlobSha(same.content), type: 'blob' },
-          ],
-        });
-      }
-      if (method === 'POST' && String(url).endsWith('/git/blobs')) return json({ sha: 'blob-new' });
-      if (method === 'POST' && String(url).endsWith('/git/trees')) return json({ sha: 'tree1' });
-      if (method === 'POST' && String(url).endsWith('/git/commits')) return json({ sha: 'commit1' });
+      calls.push({ method, url: target, body });
+      if (method === 'GET' && target.endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
+      if (target.includes(contentsUrl(changed.path))) return json({ type: 'file', sha: 'stale' });
+      if (target.includes(contentsUrl(same.path))) return json({ type: 'file', sha: gitBlobSha(same.content) });
+      if (target.endsWith('/git/commits/commit0')) return json({ tree: { sha: 'tree0' } });
+      if (method === 'POST' && target.endsWith('/git/blobs')) return json({ sha: 'blob-new' });
+      if (method === 'POST' && target.endsWith('/git/trees')) return json({ sha: 'tree1' });
+      if (method === 'POST' && target.endsWith('/git/commits')) return json({ sha: 'commit1' });
       if (method === 'PATCH') return json({ ref: 'refs/heads/metrics' });
       return json({ message: 'unexpected' }, 500);
     }) as typeof fetch;
@@ -154,16 +151,8 @@ describe('publishToBranch', () => {
       const target = String(url);
       calls.push(`${method} ${target}`);
       if (target.endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
-      if (target.endsWith('/git/commits/commit0')) return json({ tree: { sha: 'tree0' } });
-      if (target.includes('/git/trees/tree0')) {
-        if (!target.includes('recursive=1')) {
-          return json({ tree: [{ path: 'cards', sha: 'dir0', type: 'tree' }] });
-        }
-        return json({
-          truncated: false,
-          tree: nested.map((file) => ({ path: file.path, sha: gitBlobSha(file.content), type: 'blob' })),
-        });
-      }
+      const file = nested.find((item) => target.includes(contentsUrl(item.path)));
+      if (file) return json({ type: 'file', sha: gitBlobSha(file.content) });
       return json({ message: 'unexpected' }, 500);
     }) as typeof fetch;
 
@@ -177,48 +166,25 @@ describe('publishToBranch', () => {
     });
     expect(result).toEqual({ committed: false, commitSha: null });
     expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+    expect(calls.filter((call) => call.includes('/contents/cards/'))).toHaveLength(2);
   });
 
-  it('resolves nested blobs when the recursive tree is truncated', async () => {
-    const nested = [
-      { path: 'cards/profile.dark.svg', content: '<svg id="dark"></svg>\n' },
-      { path: 'cards/profile.light.svg', content: '<svg id="light"></svg>\n' },
-    ];
-    const calls: string[] = [];
+  it('rejects an output path that points at a directory', async () => {
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
       const target = String(url);
-      calls.push(`${method} ${target}`);
       if (target.endsWith('/git/ref/heads/metrics')) return json({ object: { sha: 'commit0' } });
-      if (target.endsWith('/git/commits/commit0')) return json({ tree: { sha: 'tree0' } });
-      if (target.includes('/git/trees/tree0')) {
-        return json({
-          truncated: true,
-          tree: [{ path: 'cards', sha: 'dir0', type: 'tree' }],
-        });
-      }
-      if (target.includes('/git/trees/dir0')) {
-        return json({
-          tree: nested.map((file) => ({
-            path: file.path.slice('cards/'.length),
-            sha: gitBlobSha(file.content),
-            type: 'blob',
-          })),
-        });
-      }
+      if (target.includes('/contents/')) return json([{ type: 'file', sha: 'child' }]);
       return json({ message: 'unexpected' }, 500);
     }) as typeof fetch;
 
-    const result = await publishToBranch({
+    await expect(publishToBranch({
       token: 'token',
       repository: 'octocat/octocat',
       branch: 'metrics',
       message: 'Update profile stats',
-      files: nested,
+      files,
       fetchImpl,
-    });
-    expect(result).toEqual({ committed: false, commitSha: null });
-    expect(calls.some((call) => call.includes('/git/trees/dir0'))).toBe(true);
-    expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+    })).rejects.toThrow(/not a file/);
   });
 });
