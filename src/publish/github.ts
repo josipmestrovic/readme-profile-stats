@@ -16,6 +16,11 @@ interface GitEntry {
   type: string;
 }
 
+interface TreeResponse {
+  tree?: GitEntry[];
+  truncated?: boolean;
+}
+
 /** SHA-1 of a git blob, matching `git hash-object`. */
 export function gitBlobSha(content: string): string {
   const body = Buffer.from(content);
@@ -89,6 +94,26 @@ async function githubRequest<T>(
   return { status: response.status, data };
 }
 
+/** Follow `cards/profile.dark.svg` through tree entries to the blob sha. */
+async function blobShaAlong(
+  listing: GitEntry[],
+  filePath: string,
+  readSubtree: (treeSha: string) => Promise<GitEntry[]>,
+): Promise<string | null> {
+  const parts = filePath.split('/');
+  let entries = listing;
+  for (let index = 0; index < parts.length; index += 1) {
+    const name = parts[index] ?? '';
+    const full = parts.slice(0, index + 1).join('/');
+    const entry = entries.find((item) => item.path === name || item.path === full);
+    if (!entry) return null;
+    if (index === parts.length - 1) return entry.type === 'blob' ? entry.sha : null;
+    if (entry.type !== 'tree') return null;
+    entries = await readSubtree(entry.sha);
+  }
+  return null;
+}
+
 /**
  * Write SVG files to a dedicated branch.
  * The first publish creates an orphan commit (no parents). Later publishes add a
@@ -132,14 +157,38 @@ export async function publishToBranch(options: {
       `${repoPath}/git/commits/${parentSha}`,
     );
     baseTree = commit.data.tree.sha;
-    const tree = await githubRequest<{ tree: GitEntry[] }>(
+    const listed = await githubRequest<TreeResponse>(
       doFetch,
       options.token,
       'GET',
-      `${repoPath}/git/trees/${baseTree}`,
+      `${repoPath}/git/trees/${baseTree}?recursive=1`,
     );
-    for (const entry of tree.data.tree) {
+    const listing = listed.data.tree ?? [];
+    for (const entry of listing) {
       if (entry.type === 'blob') remoteShas.set(entry.path, entry.sha);
+    }
+    // A recursive listing of a large branch can omit deep blobs. Walk those paths
+    // from the directory entries that were returned so unchanged nested SVGs stay put.
+    if (listed.data.truncated) {
+      const subtreeCache = new Map<string, GitEntry[]>();
+      const readSubtree = async (treeSha: string): Promise<GitEntry[]> => {
+        const cached = subtreeCache.get(treeSha);
+        if (cached) return cached;
+        const subtree = await githubRequest<TreeResponse>(
+          doFetch,
+          options.token,
+          'GET',
+          `${repoPath}/git/trees/${treeSha}`,
+        );
+        const entries = subtree.data.tree ?? [];
+        subtreeCache.set(treeSha, entries);
+        return entries;
+      };
+      for (const file of options.files) {
+        if (remoteShas.has(file.path)) continue;
+        const sha = await blobShaAlong(listing, file.path, readSubtree);
+        if (sha) remoteShas.set(file.path, sha);
+      }
     }
   }
 

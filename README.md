@@ -84,7 +84,7 @@ Figures cover the trailing 365 days.
 
 - **Activity** comes from GitHub's contribution collection: commits, pull requests opened, pull request reviews, and issues opened. "Issue comments" is the number of issues and pull requests the account commented on in that window (the public search API exposes that count). "Contributed to" is other people's repositories, not repositories the account owns.
 - **Languages** sum the language bytes of non-fork repositories the account committed to during the window. The bars show the top six. A fork is used only when the account has no other repositories in that set.
-- **Streaks** count consecutive days with at least one contribution. The sparkline is the contribution total for each of the last twelve weeks.
+- **Streaks** count consecutive days with at least one contribution. The sparkline is labeled `contributions / week` and plots the contribution total for each of the last twelve weeks. The public calendar does not split that series into commits alone.
 - **Commits** shows the commit total, the busiest day on the contribution calendar, and the average commit count across days that had any contribution.
 - **Contributions** is an isometric year graph. Bar height and color follow how that day compares with the busiest day: empty, then four steps at 25%, 50%, and 75% of the peak.
 

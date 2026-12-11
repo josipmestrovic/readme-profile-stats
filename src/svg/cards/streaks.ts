@@ -75,7 +75,7 @@ ${text({ x: 303, y: 22.4, content: formatDays(stats.streaks.best), size: 24, wei
 ${text({ x: 303, y: 43.35, content: 'best streak', size: 11, fill: theme.muted, anchor: 'middle' })}
 </g>`,
       `<g transform="translate(20 112)">
-${flankingDivider('commits / week', theme)}
+${flankingDivider('contributions / week', theme)}
 </g>`,
       `<g transform="translate(20 136)">
 <path d="${chart.area}" fill="${theme.chartFill}"/>

@@ -153,6 +153,8 @@ describe('profile svg', () => {
       expect(svg).toContain('>118<');
       expect(svg).toContain('>~4.9<');
       expect(svg).toContain('>19 days<');
+      expect(svg).toContain('>contributions / week<');
+      expect(svg).not.toContain('>commits / week<');
       expect(svg).toContain('>341<');
       expect(svg).toContain('>&lt;1%<');
       expect(svg).toContain('id="activity-icon-flame"');

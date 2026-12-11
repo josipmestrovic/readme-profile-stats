@@ -20026,6 +20026,20 @@ async function githubRequest(doFetch, token, method, path, body) {
   }
   return { status: response.status, data };
 }
+async function blobShaAlong(listing, filePath, readSubtree) {
+  const parts = filePath.split("/");
+  let entries = listing;
+  for (let index = 0; index < parts.length; index += 1) {
+    const name = parts[index] ?? "";
+    const full = parts.slice(0, index + 1).join("/");
+    const entry = entries.find((item) => item.path === name || item.path === full);
+    if (!entry) return null;
+    if (index === parts.length - 1) return entry.type === "blob" ? entry.sha : null;
+    if (entry.type !== "tree") return null;
+    entries = await readSubtree(entry.sha);
+  }
+  return null;
+}
 async function publishToBranch(options) {
   assertOutputBranch(options.branch);
   if (options.files.length === 0) {
@@ -20054,14 +20068,36 @@ async function publishToBranch(options) {
       `${repoPath}/git/commits/${parentSha}`
     );
     baseTree = commit2.data.tree.sha;
-    const tree2 = await githubRequest(
+    const listed = await githubRequest(
       doFetch,
       options.token,
       "GET",
-      `${repoPath}/git/trees/${baseTree}`
+      `${repoPath}/git/trees/${baseTree}?recursive=1`
     );
-    for (const entry of tree2.data.tree) {
+    const listing = listed.data.tree ?? [];
+    for (const entry of listing) {
       if (entry.type === "blob") remoteShas.set(entry.path, entry.sha);
+    }
+    if (listed.data.truncated) {
+      const subtreeCache = /* @__PURE__ */ new Map();
+      const readSubtree = async (treeSha) => {
+        const cached = subtreeCache.get(treeSha);
+        if (cached) return cached;
+        const subtree = await githubRequest(
+          doFetch,
+          options.token,
+          "GET",
+          `${repoPath}/git/trees/${treeSha}`
+        );
+        const entries = subtree.data.tree ?? [];
+        subtreeCache.set(treeSha, entries);
+        return entries;
+      };
+      for (const file of options.files) {
+        if (remoteShas.has(file.path)) continue;
+        const sha = await blobShaAlong(listing, file.path, readSubtree);
+        if (sha) remoteShas.set(file.path, sha);
+      }
     }
   }
   const local = options.files.map((file) => ({
@@ -20688,7 +20724,7 @@ ${text({ x: 303, y: 22.4, content: formatDays(stats.streaks.best), size: 24, wei
 ${text({ x: 303, y: 43.35, content: "best streak", size: 11, fill: theme.muted, anchor: "middle" })}
 </g>`,
       `<g transform="translate(20 112)">
-${flankingDivider("commits / week", theme)}
+${flankingDivider("contributions / week", theme)}
 </g>`,
       `<g transform="translate(20 136)">
 <path d="${chart.area}" fill="${theme.chartFill}"/>
